@@ -54,6 +54,7 @@ app.MapActiveIncidents();
 app.MapActiveIncidentDetails();
 app.MapActiveIncidentSummaries();
 app.MapIncidentUpdateScan();
+app.MapIncidentPages(builder.Configuration.GetValue<bool>(IncidentPaginationContract.ExplainEnabledKey));
 app.MapDefaultEndpoints();
 
 app.Run();

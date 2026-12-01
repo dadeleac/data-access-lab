@@ -73,12 +73,17 @@ public sealed class DatasetInitializer(
         });
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        if (options.IsPagination)
+        {
+            await PaginationDataset.AppendAsync(dbContext, options, cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
 
         logger.LogInformation(
-            "Dataset {Profile} generated. Incidents: {IncidentCount}; updates: {UpdateCount}; pauses: {PauseCount}; status changes: {StatusChangeCount}; fingerprint: {Fingerprint}.",
+            "Dataset {Profile} generated. Incidents: {IncidentCount}; updates: {UpdateCount}; pauses: {PauseCount}; status changes: {StatusChangeCount}; base dataset fingerprint: {Fingerprint}.",
             options.Profile,
-            dataset.Incidents.Count,
+            options.ExpectedIncidentCount,
             dataset.Updates.Count,
             dataset.Pauses.Count,
             dataset.StatusChanges.Count,
@@ -123,14 +128,13 @@ public sealed class DatasetInitializer(
         var incidentCount = await dbContext.Incidents.CountAsync(cancellationToken);
         var updateCount = await dbContext.IncidentUpdates.CountAsync(cancellationToken);
         var incidentTagCount = await dbContext.IncidentTags.CountAsync(cancellationToken);
-
-        if (incidentCount != SmallDatasetFactory.IncidentCount
+        if (incidentCount != options.ExpectedIncidentCount
             || updateCount != options.ExpectedUpdateCount
             || incidentTagCount != SmallDatasetFactory.IncidentTagCount)
         {
             throw new InvalidOperationException(
                 $"DatasetMetadata is present, but the stored {options.Profile} dataset is incomplete. "
-                + $"Expected {SmallDatasetFactory.IncidentCount} incidents, "
+                + $"Expected {options.ExpectedIncidentCount} incidents, "
                 + $"{options.ExpectedUpdateCount} updates, and "
                 + $"{SmallDatasetFactory.IncidentTagCount} incident tag associations. "
                 + $"Found {incidentCount} incidents, {updateCount} updates, "

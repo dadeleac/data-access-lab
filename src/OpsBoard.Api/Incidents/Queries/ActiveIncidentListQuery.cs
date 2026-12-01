@@ -8,15 +8,16 @@ internal static class ActiveIncidentListQuery
 {
     public static IQueryable<Incident> Create(
         OpsBoardDbContext dbContext,
-        int limit) =>
+        int limit) => CreateOrdered(dbContext).Take(limit);
+
+    public static IOrderedQueryable<Incident> CreateOrdered(OpsBoardDbContext dbContext) =>
         dbContext.Incidents
             .AsNoTracking()
             .Where(incident =>
                 incident.Status == IncidentStatus.Open
                 || incident.Status == IncidentStatus.Investigating)
             .OrderByDescending(incident => incident.LastActivityAt)
-            .ThenByDescending(incident => incident.Id)
-            .Take(limit);
+            .ThenByDescending(incident => incident.Id);
 
     public static IQueryable<IncidentListSource> CreateSource(
         OpsBoardDbContext dbContext,

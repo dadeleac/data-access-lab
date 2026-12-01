@@ -14,9 +14,10 @@ Los tres primeros laboratorios se verificaron con 100 incidencias activas.
 | [02 · Explosión cartesiana](#laboratorio-02-explosión-cartesiana-de-colecciones-hermanas) | `single-query` | 1 | 1.706 |
 | 02 | `split-query` | 3 | 1.112 |
 
-Cada laboratorio devuelve el mismo cuerpo HTTP para todas sus estrategias. Los
-comandos se cuentan durante la ejecución. La cardinalidad estructural se calcula
-a partir de las colecciones de la respuesta del Laboratorio 02.
+Con los datos fijos, cada laboratorio devuelve el mismo cuerpo HTTP para todas
+sus estrategias. Los comandos se cuentan durante la ejecución. La cardinalidad
+estructural se calcula a partir de las colecciones de la respuesta del
+Laboratorio 02.
 
 El [Laboratorio 03](#laboratorio-03-la-entidad-completa-para-mostrar-ocho-campos)
 leyó 100 filas en un comando con cada estrategia. La carga de entidades completas
@@ -27,6 +28,11 @@ El [Laboratorio 04](#laboratorio-04-el-endpoint-de-lectura-que-llenó-la-memoria
 recorrió 50.000 actualizaciones con un comando y el mismo JSON en cada estrategia.
 Con `AsNoTracking()`, el pico de heap observado fue de 20,3 MiB al recorrer las
 filas con `await foreach` y de 119,8 MiB al acumularlas con `ToListAsync()`.
+
+En la página 500 del [Laboratorio 05](#laboratorio-05-la-página-500), las dos
+estrategias devolvieron los mismos 50 resúmenes en un comando. El nodo que
+recorre el índice de incidencias entregó 25.001 filas con `offset` y 51 con
+`keyset`, cuando el cliente ya tenía el cursor.
 
 ## Requisitos
 
@@ -104,6 +110,12 @@ temporal y permite repetir la prueba con datos nuevos, como hace CI.
 El perfil `large` conserva 500 incidencias y genera 50.000 actualizaciones
 deterministas para el Laboratorio 04. Usa el volumen `opsboard-large-data`
 cuando se activa la persistencia.
+
+El perfil `pagination` amplía el dataset base a 125.000 incidencias, de las
+cuales 100.000 están activas. Mantiene las 4.000 actualizaciones del dataset
+base. Las incidencias adicionales comparten fechas de actividad y mezclan los
+estados activos y cerrados a lo largo del orden. Con persistencia, usa el
+volumen `opsboard-pagination-data`.
 
 ## Laboratorio 01: round trips ocultos
 
@@ -385,26 +397,113 @@ el GC pudo recuperar objetos durante la lectura. La resolución de identidad
 evitó materializar 49.855 instancias de autor repetidas y mantuvo su registro
 temporal durante el recorrido.
 
+## Laboratorio 05: la página 500
+
+`GET /api/incidents/active/pages` pagina los resúmenes de incidencias abiertas
+o en investigación por `LastActivityAt DESC, Id DESC`. Devuelve `items`,
+`hasMore` y `nextCursor`. Las dos estrategias piden un elemento adicional para
+calcular `hasMore` dentro del mismo comando. Cada resumen conserva los ocho
+campos del Laboratorio 03. El identificador interno se lee para componer el
+cursor y queda fuera del resumen JSON.
+
+| Estrategia | Primera página | Página siguiente |
+| --- | --- | --- |
+| `offset` | `?strategy=offset&page=1&pageSize=50` | Incrementar `page`. |
+| `keyset` | `?strategy=keyset&pageSize=50` | Enviar `nextCursor` como parámetro `cursor`. |
+
+El tamaño por defecto es 50 y acepta valores de 1 a 100. El cursor es opaco,
+combina la fecha UTC y el ID de la última incidencia visible y se devuelve
+como `null` al final de la lista. Ambas consultas disponen del mismo índice
+parcial sobre `(LastActivityAt DESC, Id DESC)` para los estados activos. Npgsql
+traduce el límite de `keyset` a una comparación de tuplas de PostgreSQL.
+
+### Medir con 100.000 incidencias activas
+
+```bash
+dotnet build -c Release
+(
+  set -eo pipefail
+  export ASPIRE_HOME="$(mktemp -d)"
+  export Configuration=Release
+  bash .github/scripts/verify-scenarios.sh --Dataset:Profile=pagination |
+    awk '/^\{$/ { report = 1 } report { print } /^\}$/ { report = 0 }' > lab05.json
+)
+```
+
+El perfil ejecuta solo el Laboratorio 05. Compara las páginas 1, 50 y 500
+con 50 elementos cada una, tras una petición de calentamiento por estrategia
+y página. Alterna el orden de las estrategias durante cinco muestras.
+Para las páginas 50 y 500, prepara el cursor anterior con los datos fijos
+fuera de la medición. El acceso directo por número de página corresponde a
+`offset`. La medición de `keyset` muestra el coste de continuar cuando el
+cliente ya tiene el cursor.
+
+El runner registra la mediana del tiempo de acceso a datos en la API y la
+latencia HTTP observada desde Aspire. Después de medir, obtiene el
+`EXPLAIN (ANALYZE, BUFFERS)` de cada consulta con los mismos parámetros.
+
+### Resultados con 100.000 incidencias activas
+
+Medición local en Release, en macOS arm64 con .NET SDK 11.0.100, Aspire 17 y
+PostgreSQL 18. Para cada página, las dos consultas devolvieron el mismo JSON
+con 50 elementos y un comando. Los seis planes usaron el índice parcial.
+
+| Página | Estrategia | Filas emitidas por el nodo del índice | Accesos a buffers en caché | Acceso a datos (ms) | HTTP (ms) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | `offset` | 51 | 58 | 1,02 | 1,59 |
+| 1 | `keyset` | 51 | 58 | 0,98 | 1,55 |
+| 50 | `offset` | 2.501 | 2.521 | 1,48 | 2,12 |
+| 50 | `keyset` | 51 | 58 | 1,16 | 1,80 |
+| 500 | `offset` | 25.001 | 25.146 | 3,85 | 4,42 |
+| 500 | `keyset` | 51 | 59 | 1,01 | 1,51 |
+
+En la página 500, el nodo del índice emitió 25.001 filas con `offset` porque
+PostgreSQL descartó las primeras 24.950 antes de leer los 50 resultados y
+el elemento adicional. Con el cursor, el plan situó la comparación
+`ROW("LastActivityAt", "Id") < ROW(...)` en `Index Cond` y empezó a leer
+desde ese límite. La columna de buffers recoge `shared hit` del nodo raíz
+del plan, incluidas las uniones con las tablas de referencia.
+
+### Qué pasa si cambian los datos
+
+El script de CI comprueba con PostgreSQL temporal que ambas estrategias
+devuelven el mismo JSON con datos fijos, ejecutan un comando por página,
+desempatan por ID y terminan correctamente al agotar la lista. También
+comprueba entradas inválidas y modifica los datos en dos pruebas separadas.
+
+- Si aparece una incidencia antes de la primera página, `offset` repite en la
+  siguiente una incidencia ya vista. El cursor guardado continúa por debajo
+  de la última incidencia que se mostró.
+- Si una incidencia todavía pendiente recibe actividad y se mueve por delante
+  del cursor guardado, ese recorrido por cursor la omite. La lista actualizada
+  vuelve a mostrarla en la primera página.
+
 ## Formato JSON del runner
 
 En la ejecución normal, la raíz contiene `capturedAt` (inicio de la ejecución
-en UTC) y los objetos `lab01`, `lab02`, `lab03` y `lab04`. Con
-`Scenarios:Lab04Strategy`, la raíz contiene solo `lab04`. Cada objeto de
-laboratorio contiene `scenario` (nombre del escenario), `capturedAt` (fin del
-escenario en UTC) y `results` (una entrada por estrategia y límite). Los
-consumidores del informe original del Laboratorio 01 deben cambiar `.results`
-por `.lab01.results`.
+en UTC) y los objetos `lab01` a `lab05`. Con `Scenarios:Lab04Strategy`, la
+raíz contiene solo `lab04`. Con el perfil `pagination`, contiene solo `lab05`.
+Cada objeto de laboratorio contiene `scenario` (nombre del escenario),
+`capturedAt` (fin del escenario en UTC) y `results` (una entrada por estrategia
+y límite o página). Los consumidores del informe original del Laboratorio 01
+deben cambiar `.results` por `.lab01.results`.
 
 | Campo de `results` | Significado |
 | --- | --- |
 | `strategy`, `limit` | Estrategia y límite solicitados. |
 | `itemCount`, `queryCount` | Número de elementos devueltos o recorridos y comandos SQL validados en cada muestra. |
-| `medianQueryExecutionMilliseconds`, `medianDataAccessMilliseconds` | Medianas de las tres muestras para eventos de ejecución de comandos y acceso a datos hasta materializar el resultado. |
-| `bodySha256` | SHA-256 del cuerpo HTTP, común a todas las muestras y estrategias del mismo límite. |
+| `medianQueryExecutionMilliseconds`, `medianDataAccessMilliseconds` | Medianas de los tiempos de ejecución de comandos y acceso a datos hasta materializar el resultado. |
+| `bodySha256` | SHA-256 del cuerpo HTTP, común a todas las muestras y estrategias del mismo límite o página con datos fijos. |
 | `expectedStructuralRows` | Cardinalidad estructural calculada a partir del cuerpo. Solo aparece en `lab02.results`. |
 | `rowCount`, `columnCount`, `materializedEntityCount` | Filas y columnas del lector e instancias de entidades creadas por EF. Aparecen en `lab03.results` y `lab04.results`. |
 | `distinctAuthorCount`, `trackedEntries` | Autores distintos y entradas retenidas en el contexto al terminar el Lab 04. |
 | `memory` | `medianAllocatedBytes`, `medianBaselineManagedBytes` y `medianPeakManagedBytes`. Solo aparece en el Lab 04 con `Scenarios:Lab04Strategy`. |
+| `page`, `pageSize`, `hasMore`, `medianHttpMilliseconds` | Número de página equivalente, tamaño, indicador de continuación y mediana HTTP del Lab 05. |
+| `explain` | Plan completo de PostgreSQL. Aparece en cada resultado del Lab 05 con el perfil `pagination`. |
+
+`lab05.changes` recoge las incidencias observadas tras la inserción, el cambio
+de actividad y el empate. Aparece al ejecutar el escenario funcional del
+Lab 05 sobre almacenamiento temporal.
 
 Para extraer la comparación del Laboratorio 02 de un informe guardado:
 
@@ -422,4 +521,10 @@ jq '.lab03.results[] | {strategy, limit, queryCount, rowCount, columnCount, mate
 
 ```bash
 jq '.lab04.results[] | {strategy, limit, materializedEntityCount, trackedEntries, memory}' informe.json
+```
+
+### Planes de la página 500
+
+```bash
+jq -r '.lab05.results[] | select(.page == 500) | .strategy, .explain' lab05.json
 ```

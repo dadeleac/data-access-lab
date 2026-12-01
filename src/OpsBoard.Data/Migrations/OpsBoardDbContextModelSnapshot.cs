@@ -17,7 +17,7 @@ partial class OpsBoardDbContextModelSnapshot : ModelSnapshot
     {
 #pragma warning disable 612, 618
         modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.0-preview.6.26359.118")
+            .HasAnnotation("ProductVersion", "10.0.15")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -109,6 +109,10 @@ partial class OpsBoardDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Number")
                     .IsUnique();
+
+                b.HasIndex("LastActivityAt", "Id")
+                    .IsDescending()
+                    .HasFilter("\"Status\" IN (0, 1)");
 
                 b.HasIndex("ServiceId");
 

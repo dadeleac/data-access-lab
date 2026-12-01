@@ -5,7 +5,8 @@ internal sealed record ScenarioRunReport(
     ActiveIncidentListReport Lab01,
     ActiveIncidentDetailsReport Lab02,
     ActiveIncidentSummaryReport Lab03,
-    IncidentUpdateScanReport Lab04);
+    IncidentUpdateScanReport Lab04,
+    IncidentPaginationReport Lab05);
 
 internal sealed record ActiveIncidentListReport(
     string Scenario,
@@ -77,3 +78,29 @@ internal sealed record IncidentUpdateScanMemory(
     long MedianAllocatedBytes,
     long MedianBaselineManagedBytes,
     long MedianPeakManagedBytes);
+
+internal sealed record IncidentPaginationReport(
+    string Scenario,
+    DateTimeOffset CapturedAt,
+    IReadOnlyList<IncidentPageMeasurement> Results,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IncidentPaginationChanges? Changes);
+
+internal sealed record IncidentPageMeasurement(
+    string Strategy,
+    int Page,
+    int PageSize,
+    int ItemCount,
+    bool HasMore,
+    int QueryCount,
+    double MedianQueryExecutionMilliseconds,
+    double MedianDataAccessMilliseconds,
+    double MedianHttpMilliseconds,
+    string BodySha256,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Explain);
+
+internal sealed record IncidentPaginationChanges(
+    string RepeatedByOffsetAfterInsert,
+    string FirstAfterCursorAfterInsert,
+    string MovedBeforeCursor,
+    string FirstAfterCursorAfterMove,
+    IReadOnlyList<string> SameTimestampInDescendingIdOrder);

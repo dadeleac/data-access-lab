@@ -19,6 +19,7 @@ internal static class ActiveIncidentSummaryQuery
             incident.LastActivityAt);
 
     private static readonly Func<Incident, IncidentSummaryItem> Map = Projection.Compile();
+    private static readonly Expression<Func<Incident, IncidentSummaryRow>> PageProjection = IncludeCursorId();
 
     public static IQueryable<Incident> CreateFullEntityQuery(OpsBoardDbContext dbContext, int limit) =>
         ActiveIncidentListQuery.Create(dbContext, limit)
@@ -32,6 +33,9 @@ internal static class ActiveIncidentSummaryQuery
             .TagWith("Lab 03: project eight incident summary fields")
             .Select(Projection);
 
+    public static IQueryable<IncidentSummaryRow> ProjectPageRows(IQueryable<Incident> query) =>
+        query.Select(PageProjection);
+
     public static async Task<IReadOnlyList<IncidentSummaryItem>> LoadFullEntitiesAsync(
         OpsBoardDbContext dbContext,
         int limit,
@@ -40,4 +44,15 @@ internal static class ActiveIncidentSummaryQuery
         var incidents = await CreateFullEntityQuery(dbContext, limit).ToListAsync(cancellationToken);
         return incidents.Select(Map).ToArray();
     }
+
+    private static Expression<Func<Incident, IncidentSummaryRow>> IncludeCursorId()
+    {
+        Expression<Func<long, IncidentSummaryItem, IncidentSummaryRow>> row = (id, item) => new(id, item);
+        var incident = Projection.Parameters[0];
+        var id = Expression.Property(incident, nameof(Incident.Id));
+        return Expression.Lambda<Func<Incident, IncidentSummaryRow>>(
+            Expression.Invoke(row, id, Projection.Body), incident);
+    }
 }
+
+internal readonly record struct IncidentSummaryRow(long Id, IncidentSummaryItem Item);

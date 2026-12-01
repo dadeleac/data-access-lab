@@ -73,6 +73,9 @@ internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
         builder.Property(x => x.Title).HasMaxLength(240);
         builder.Property(x => x.Description).HasColumnType("text");
         builder.HasIndex(x => x.Number).IsUnique();
+        builder.HasIndex(x => new { x.LastActivityAt, x.Id })
+            .IsDescending(true, true)
+            .HasFilter($"\"Status\" IN ({(int)IncidentStatus.Open}, {(int)IncidentStatus.Investigating})");
 
         builder.HasOne(x => x.Service)
             .WithMany(x => x.Incidents)

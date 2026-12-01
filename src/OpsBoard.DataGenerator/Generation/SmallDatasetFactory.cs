@@ -6,7 +6,7 @@ namespace OpsBoard.DataGenerator.Generation;
 
 public sealed class SmallDatasetFactory
 {
-    internal const int IncidentCount = 500;
+    internal const int IncidentCount = DatasetOptions.DefaultIncidentCount;
     internal const int IncidentTagCount = 1_100;
     private const int PauseCount = 100;
 

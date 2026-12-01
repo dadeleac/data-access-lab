@@ -20,9 +20,11 @@ var scenarioOptions = builder.Configuration
 
 var measuredStrategy = scenarioOptions.Lab04Strategy;
 if (measuredStrategy is not null
-    && (!scenarioOptions.Run || !IncidentUpdateScanContract.SupportedStrategies.Contains(measuredStrategy)))
+    && (!scenarioOptions.Run || datasetOptions.IsPagination
+        || !IncidentUpdateScanContract.SupportedStrategies.Contains(measuredStrategy)))
 {
-    throw new InvalidOperationException("Scenarios:Lab04Strategy requires Scenarios:Run and a supported strategy.");
+    throw new InvalidOperationException(
+        "Scenarios:Lab04Strategy requires Scenarios:Run, a small or large dataset and a supported strategy.");
 }
 
 var postgres = builder.AddPostgres(OpsBoardResourceNames.Postgres)
@@ -57,6 +59,11 @@ if (measuredStrategy is not null)
 
 if (scenarioOptions.Run)
 {
+    if (datasetOptions.IsPagination)
+    {
+        api.WithEnvironment(IncidentPaginationContract.ExplainEnabledKey.Replace(":", "__", StringComparison.Ordinal), "true");
+    }
+
     var scenarioRunner = builder.AddDotnetProject(
             OpsBoardResourceNames.ScenarioRunner,
             "../OpsBoard.ScenarioRunner/OpsBoard.ScenarioRunner.csproj")
@@ -68,6 +75,10 @@ if (scenarioOptions.Run)
     {
         scenarioRunner.WithEnvironment(
             $"{ScenarioOptions.ConfigurationSectionName}__{nameof(ScenarioOptions.Lab04Strategy)}", measuredStrategy);
+    }
+    else if (!datasetOptions.Persist && !datasetOptions.IsPagination)
+    {
+        scenarioRunner.WithReference(database);
     }
 }
 
@@ -81,4 +92,5 @@ void ConfigureDataset(EnvironmentCallbackContext context)
     context.EnvironmentVariables[DatasetEnvironmentVariables.ReferenceTime] =
         datasetOptions.ReferenceTime.ToString("O", CultureInfo.InvariantCulture);
     context.EnvironmentVariables[DatasetEnvironmentVariables.ModelVersion] = datasetOptions.ModelVersion;
+    context.EnvironmentVariables[DatasetEnvironmentVariables.Persist] = datasetOptions.Persist.ToString();
 }

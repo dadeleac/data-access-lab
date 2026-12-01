@@ -12,6 +12,8 @@ public sealed class ActiveIncidentSummaryQueryTests
 
         var full = ActiveIncidentSummaryQuery.CreateFullEntityQuery(dbContext, 50).ToQueryString();
         var projected = ActiveIncidentSummaryQuery.CreateProjectedQuery(dbContext, 50).ToQueryString();
+        var selectList = projected[..projected.IndexOf("\nFROM", StringComparison.Ordinal)];
+        Assert.DoesNotContain(".\"Id\"", selectList, StringComparison.Ordinal);
 
         foreach (var unusedColumn in new[] { "\"Description\"", "\"SlaDueAt\"", "\"Slug\"", "\"Email\"" })
         {
