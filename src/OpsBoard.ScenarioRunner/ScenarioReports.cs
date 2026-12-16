@@ -6,7 +6,8 @@ internal sealed record ScenarioRunReport(
     ActiveIncidentDetailsReport Lab02,
     ActiveIncidentSummaryReport Lab03,
     IncidentUpdateScanReport Lab04,
-    IncidentPaginationReport Lab05);
+    IncidentPaginationReport Lab05,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IncidentConcurrencyReport? Lab06);
 
 internal sealed record ActiveIncidentListReport(
     string Scenario,
@@ -104,3 +105,23 @@ internal sealed record IncidentPaginationChanges(
     string MovedBeforeCursor,
     string FirstAfterCursorAfterMove,
     IReadOnlyList<string> SameTimestampInDescendingIdOrder);
+
+internal sealed record IncidentConcurrencyReport(
+    string Scenario,
+    DateTimeOffset CapturedAt,
+    string Sql,
+    string FirstProposedTitle,
+    string SecondProposedTitle,
+    IReadOnlyList<IncidentConcurrencyResult> Results,
+    string TitleAfterExplicitRetry,
+    IReadOnlyList<int> ParallelStatuses,
+    string TitleAfterParallelEdits);
+
+internal sealed record IncidentConcurrencyResult(
+    string Strategy,
+    uint ObservedVersion,
+    uint ReloadedVersion,
+    uint CheckedVersion,
+    int MatchedRows,
+    int? SecondHttpStatus,
+    string StoredTitle);

@@ -20,10 +20,16 @@ var connectionString = builder.Configuration
     .GetConnectionString(OpsBoardResourceNames.Database)
     ?? throw new InvalidOperationException(
         $"The '{OpsBoardResourceNames.Database}' connection string is required.");
+var lab06Enabled = builder.Configuration.GetValue<bool>(IncidentTitleContract.EnabledKey);
 
 builder.Services.AddScoped<DbCommandMetrics>();
 builder.Services.AddScoped<DbCommandMetricsInterceptor>();
 builder.Services.AddSingleton<QueryShapeMetricsInterceptor>();
+if (lab06Enabled)
+{
+    builder.Services.AddScoped<IncidentTitleSqlInterceptor>();
+}
+
 builder.Services.AddDbContext<OpsBoardDbContext>(ConfigureDbContext);
 builder.EnrichNpgsqlDbContext<OpsBoardDbContext>();
 builder.Services.AddKeyedScoped<OpsBoardDbContext>(ScanIncidentUpdatesEndpoint.DbContextKey, (services, _) =>
@@ -55,6 +61,11 @@ app.MapActiveIncidentDetails();
 app.MapActiveIncidentSummaries();
 app.MapIncidentUpdateScan();
 app.MapIncidentPages(builder.Configuration.GetValue<bool>(IncidentPaginationContract.ExplainEnabledKey));
+if (lab06Enabled)
+{
+    app.MapIncidentTitle();
+}
+
 app.MapDefaultEndpoints();
 
 app.Run();
@@ -64,6 +75,10 @@ void ConfigureDbContext(IServiceProvider services, DbContextOptionsBuilder optio
     options.UseNpgsql(connectionString).AddInterceptors(
         services.GetRequiredService<DbCommandMetricsInterceptor>(),
         services.GetRequiredService<QueryShapeMetricsInterceptor>());
+    if (lab06Enabled)
+    {
+        options.AddInterceptors(services.GetRequiredService<IncidentTitleSqlInterceptor>());
+    }
 }
 
 public partial class Program;

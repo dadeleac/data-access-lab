@@ -51,6 +51,11 @@ var api = builder
     .WaitFor(database)
     .WaitForCompletion(dataGenerator);
 
+if (!datasetOptions.Persist && !datasetOptions.IsPagination && measuredStrategy is null)
+{
+    api.WithEnvironment(IncidentTitleContract.EnabledKey.Replace(":", "__", StringComparison.Ordinal), "true");
+}
+
 if (measuredStrategy is not null)
 {
     api.WithEnvironment(

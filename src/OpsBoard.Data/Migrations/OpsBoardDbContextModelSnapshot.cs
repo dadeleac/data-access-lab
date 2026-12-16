@@ -103,6 +103,12 @@ partial class OpsBoardDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(240)
                     .HasColumnType("character varying(240)");
 
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
                 b.HasKey("Id");
 
                 b.HasIndex("AssigneeId");

@@ -48,7 +48,11 @@ object report = scenarioOptions?.Lab04Strategy is { } strategy
             await activeIncidentDetails.RunAsync(),
             await activeIncidentSummary.RunAsync(),
             await incidentUpdateScan.RunAsync(updateCount),
-            await pagination.RunAsync(datasetOptions, mutationConnection));
+            await pagination.RunAsync(datasetOptions, mutationConnection),
+            mutationConnection is null
+                ? null
+                : await new IncidentConcurrencyScenario(httpClient, timeProvider)
+                    .RunAsync(mutationConnection, datasetOptions.ReferenceTime));
 
 Console.WriteLine(JsonSerializer.Serialize(
     report,

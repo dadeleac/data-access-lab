@@ -70,7 +70,8 @@ internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
     public void Configure(EntityTypeBuilder<Incident> builder)
     {
         builder.Property(x => x.Number).HasMaxLength(32);
-        builder.Property(x => x.Title).HasMaxLength(240);
+        builder.Property(x => x.Title).HasMaxLength(Incident.TitleMaxLength);
+        builder.Property(x => x.Version).IsRowVersion();
         builder.Property(x => x.Description).HasColumnType("text");
         builder.HasIndex(x => x.Number).IsUnique();
         builder.HasIndex(x => new { x.LastActivityAt, x.Id })

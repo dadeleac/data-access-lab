@@ -21,8 +21,9 @@ Laboratorio 02.
 
 El [Laboratorio 03](#laboratorio-03-la-entidad-completa-para-mostrar-ocho-campos)
 leyó 100 filas en un comando con cada estrategia. La carga de entidades completas
-seleccionó 27 columnas y creó 393 entidades de EF. La proyección seleccionó ocho
-columnas y creó directamente los resúmenes, con cero entidades de EF.
+seleccionó 28 columnas, incluida `xmin` desde el Laboratorio 06, y creó 393
+entidades de EF. La proyección seleccionó ocho columnas y creó directamente
+los resúmenes, con cero entidades de EF.
 
 El [Laboratorio 04](#laboratorio-04-el-endpoint-de-lectura-que-llenó-la-memoria)
 recorrió 50.000 actualizaciones con un comando y el mismo JSON en cada estrategia.
@@ -33,6 +34,13 @@ En la página 500 del [Laboratorio 05](#laboratorio-05-la-página-500), las dos
 estrategias devolvieron los mismos 50 resúmenes en un comando. El nodo que
 recorre el índice de incidencias entregó 25.001 filas con `offset` y 51 con
 `keyset`, cuando el cliente ya tenía el cursor.
+
+El [Laboratorio 06](#laboratorio-06-dos-usuarios-editaron-la-misma-incidencia)
+compara la versión que EF Core recarga al guardar con la que vio el usuario.
+Las dos variantes usan el mismo `UPDATE` y el mismo token de concurrencia.
+Cuando se conserva la versión recargada, el segundo cambio sobrescribe al
+primero. Con la versión del usuario, la API responde `412` y conserva el
+primer cambio.
 
 ## Requisitos
 
@@ -478,15 +486,87 @@ comprueba entradas inválidas y modifica los datos en dos pruebas separadas.
   del cursor guardado, ese recorrido por cursor la omite. La lista actualizada
   vuelve a mostrarla en la primera página.
 
+## Laboratorio 06: dos usuarios editaron la misma incidencia
+
+Dos operadores leen el mismo título de una incidencia. A guarda
+`Card payments failing`. B propone `Mobile checkout failing` a partir de la
+versión que leyó antes del cambio de A. Cada guardado usa un `DbContext`
+nuevo. En ambas variantes se modifica únicamente `Title` y se llama a
+`SaveChangesAsync()`.
+
+El modelo mapea `Incident.Version` con `IsRowVersion()`. Npgsql usa la columna
+de sistema `xmin` de PostgreSQL, que cambia cuando se escribe una nueva
+versión de la fila. La migración registra el mapeo en EF Core y aprovecha la
+columna que ya existe en PostgreSQL.
+
+| Variante | `OriginalValue` que usa EF Core al guardar B | Filas actualizadas por B | Título que queda tras el intento |
+| --- | --- | ---: | --- |
+| `reloaded-version` | La versión recargada después de que A guardó. | 1 | `Mobile checkout failing` |
+| `user-version` | La versión que B leyó antes de que A guardara. | 0 | `Card payments failing` |
+
+En el control, el runner conserva el valor original que EF capturó en la
+recarga. En la edición condicional, la API sustituye ese valor por la versión
+de `If-Match` antes de guardar. La comprobación ocurre en el `WHERE` del
+`UPDATE`. Cuando PostgreSQL actualiza cero filas, EF Core lanza
+`DbUpdateConcurrencyException` y la API devuelve `412 Precondition Failed`.
+
+### SQL observado en Aspire
+
+El interceptor capturó la misma sentencia en ambos intentos de B:
+
+```sql
+UPDATE "Incidents"
+SET "Title" = @p0
+WHERE "Id" = @p1 AND xmin = @p2
+RETURNING xmin;
+```
+
+`@p0` es el título de B y `@p1` identifica la incidencia. El valor observado
+de `@p2` fue el siguiente. Los identificadores de transacción dependen de la
+ejecución.
+
+| Variante | Versión leída por B | Versión recargada tras el cambio de A | Versión comprobada en `@p2` |
+| --- | ---: | ---: | ---: |
+| `reloaded-version` | 765 | 766 | 766 |
+| `user-version` | 768 | 769 | 768 |
+
+### Contrato HTTP y verificación
+
+`GET /api/incidents/{number}/title` devuelve `number`, `title` y la cabecera
+`ETag`. `PATCH` en la misma ruta recibe `{"title":"Mobile checkout failing"}`
+y exige un único ETag fuerte emitido por la API en `If-Match`. Un guardado
+correcto devuelve `200` y un ETag nuevo. Una cabecera ausente devuelve `428`.
+Una cabecera que no cumple ese formato o un título vacío o superior a 240
+caracteres devuelve `400`.
+
+Tras el `412`, el runner comprueba que se conserva el título de A. Luego
+repite explícitamente la propuesta de B con un `ETag` actualizado y confirma
+que se guarda. También envía dos escrituras simultáneas con el mismo `ETag`:
+una recibe `200`, la otra recibe `412` y el título final pertenece a la ganadora.
+
+Desde la raíz del repositorio:
+
+```bash
+dotnet build
+bash .github/scripts/verify-scenarios.sh
+```
+
+El script usa PostgreSQL temporal y ejecuta los seis laboratorios. Para
+probar la edición manualmente en Scalar, inicia Aspire con
+`--Dataset:Persist=false` como argumento del AppHost. La variante de control
+se ejecuta directamente desde el runner.
+
 ## Formato JSON del runner
 
 En la ejecución normal, la raíz contiene `capturedAt` (inicio de la ejecución
-en UTC) y los objetos `lab01` a `lab05`. Con `Scenarios:Lab04Strategy`, la
+en UTC) y los objetos `lab01` a `lab05`. Con PostgreSQL temporal, la ejecución
+normal también incluye `lab06`. Con `Scenarios:Lab04Strategy`, la
 raíz contiene solo `lab04`. Con el perfil `pagination`, contiene solo `lab05`.
 Cada objeto de laboratorio contiene `scenario` (nombre del escenario),
-`capturedAt` (fin del escenario en UTC) y `results` (una entrada por estrategia
-y límite o página). Los consumidores del informe original del Laboratorio 01
-deben cambiar `.results` por `.lab01.results`.
+`capturedAt` (fin del escenario en UTC) y `results` (una entrada por estrategia,
+combinada con el límite o la página cuando aplica). Los consumidores del
+informe original del Laboratorio 01 deben cambiar `.results` por
+`.lab01.results`.
 
 | Campo de `results` | Significado |
 | --- | --- |
@@ -504,6 +584,12 @@ deben cambiar `.results` por `.lab01.results`.
 `lab05.changes` recoge las incidencias observadas tras la inserción, el cambio
 de actividad y el empate. Aparece al ejecutar el escenario funcional del
 Lab 05 sobre almacenamiento temporal.
+
+`lab06.sql` recoge el `UPDATE` común capturado por el interceptor. Cada
+resultado incluye `observedVersion` (la versión que leyó B), `reloadedVersion`
+(la versión que recargó el servidor), `checkedVersion` (el parámetro aplicado
+en el SQL), `matchedRows`, `secondHttpStatus` y `storedTitle`. El estado HTTP
+del control es `null` porque su guardado se ejecuta en el runner.
 
 Para extraer la comparación del Laboratorio 02 de un informe guardado:
 

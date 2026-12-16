@@ -2,6 +2,8 @@ namespace OpsBoard.Data.Model;
 
 public sealed class Incident
 {
+    public const int TitleMaxLength = 240;
+
     public long Id { get; set; }
     public required string Number { get; set; }
     public long ServiceId { get; set; }
@@ -16,6 +18,7 @@ public sealed class Incident
     public DateTimeOffset? ClosedAt { get; set; }
     public DateTimeOffset LastActivityAt { get; set; }
     public DateTimeOffset SlaDueAt { get; set; }
+    public uint Version { get; set; }
 
     public Service Service { get; set; } = null!;
     public User? Assignee { get; set; }
